@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; padding: 20px; background: #eef2f5; color: #333; }
+    .container { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.08); max-width: 700px; margin: auto; }
+    h2 { color: #2980b9; margin-top: 0; border-bottom: 2px solid #3498db; padding-bottom: 10px; font-size: 22px; }
+    .form-group { margin-bottom: 20px; padding: 15px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; }
+    label { display: block; font-weight: bold; margin-bottom: 8px; font-size: 14px; color: #2c3e50; }
+    input[type="text"], select { padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+    button { padding: 10px 15px; background: #2980b9; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+    button:hover { background: #1c5980; }
+    button:disabled { background: #cbd5e1; cursor: not-allowed; }
+    .btn-full { width: 100%; padding: 15px; font-size: 16px; margin-top: 10px; }
+    .btn-add { background: #f1f5f9; color: #334155; border: 1px dashed #cbd5e1; width: 100%; margin-top: 10px; }
+    .btn-add:hover { background: #e2e8f0; }
+    .btn-remove { background: #e74c3c; padding: 10px; }
+    .btn-remove:hover { background: #c0392b; }
+    #step2 { display: none; }
+    .condition-row { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; background: white; padding: 10px; border: 1px solid #e2e8f0; border-radius: 6px; }
+    .condition-row select, .condition-row input { flex: 1; }
+    
+    .checkbox-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; background: white; padding: 15px; border: 1px solid #e2e8f0; border-radius: 6px; max-height: 200px; overflow-y: auto; }
+    .checkbox-grid label { font-weight: normal; margin: 0; display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 13px; }
+    
+    .success-box { margin-top: 20px; padding: 15px; background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; border-radius: 6px; display: none; }
+    .error-box { margin-top: 20px; padding: 15px; background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; border-radius: 6px; display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>🌐 범용 데이터 추출 시스템 Pro</h2>
+    
+    <div class="form-group" id="step1">
+      <label>1. 구글 시트 URL 복사/붙여넣기</label>
+      <div style="display:flex; gap:10px;">
+        <input type="text" id="urlInput" placeholder="https://docs.google.com/spreadsheets/d/..." style="flex:1;">
+        <button id="loadBtn" onclick="loadSheets()" style="white-space:nowrap;">시트 불러오기</button>
+      </div>
+    </div>
+
+    <div id="step2">
+      <div class="form-group">
+        <label>2. 대상 시트 선택</label>
+        <select id="sheetSelect" onchange="loadHeaders()" style="width:100%;"></select>
+      </div>
+      
+      <div class="form-group">
+        <label>3. 출력할 항목 선택 (체크 해제 시 데이터 추출에서 완전히 제외됨)</label>
+        <div class="checkbox-grid" id="columnsContainer"></div>
+        <div style="margin-top: 8px; text-align: right;">
+          <button onclick="toggleCheckboxes(true)" style="background:#f1f5f9; color:#334155; padding:5px 10px; font-size:12px;">전체 선택</button>
+          <button onclick="toggleCheckboxes(false)" style="background:#f1f5f9; color:#334155; padding:5px 10px; font-size:12px;">전체 해제</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>4. 필터 조건 설정 (비워두면 전체 데이터 추출)</label>
+        <div id="conditionsContainer"></div>
+        <button class="btn-add" onclick="addConditionRow()">+ 조건 추가하기 (AND/OR)</button>
+      </div>
+
+      <div class="form-group">
+        <label>5. 데이터 정렬 기준</label>
+        <div style="display: flex; gap: 10px;">
+          <select id="sortColSelect" style="flex: 2;">
+            <option value="">-- 정렬 안 함 (기본 순서) --</option>
+          </select>
+          <select id="sortOrderSelect" style="flex: 1;">
+            <option value="DESC">내림차순 (큰 수/최신 먼저)</option>
+            <option value="ASC">오름차순 (작은 수/과거 먼저)</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="submitBtn" class="btn-full" onclick="generateQuery()">원격으로 QUERY 시트 생성하기 🚀</button>
+    </div>
+
+    <div id="resultSuccess" class="success-box"></div>
+    <div id="resultError" class="error-box"></div>
+  </div>
+
+  <script>
+    let currentUrl = "";
+    let globalHeaders = [];
+
+    function loadSheets() {
+      currentUrl = document.getElementById('urlInput').value.trim();
+      if(!currentUrl) return alert("URL을 입력해주세요!");
+      let btn = document.getElementById('loadBtn');
+      btn.innerText = "로딩중..."; btn.disabled = true;
+
+      google.script.run.withSuccessHandler(function(res) {
+        btn.innerText = "불러오기 완료"; btn.disabled = false;
+        if(res.success) {
+          let select = document.getElementById('sheetSelect');
+          select.innerHTML = '<option value="">-- 시트를 선택하세요 --</option>';
+          res.names.forEach(name => { select.innerHTML += '<option value="' + name + '">' + name + '</option>'; });
+          document.getElementById('step2').style.display = 'block';
+        } else {
+          showError(res.error);
+        }
+      }).getSheetsFromUrl(currentUrl);
+    }
+
+    function loadHeaders() {
+      let sheetName = document.getElementById('sheetSelect').value;
+      if(!sheetName) return;
+
+      google.script.run.withSuccessHandler(function(res) {
+        if(res.success) {
+          globalHeaders = res.headers;
+          
+          let colsDiv = document.getElementById('columnsContainer');
+          colsDiv.innerHTML = '';
+          globalHeaders.forEach(h => {
+            colsDiv.innerHTML += '<label><input type="checkbox" class="col-check" value="' + h.letter + '" checked> ' + h.title + ' (' + h.letter + ')</label>';
+          });
+
+          let sortSelect = document.getElementById('sortColSelect');
+          sortSelect.innerHTML = '<option value="">-- 정렬 안 함 (기본 순서) --</option>';
+          globalHeaders.forEach(h => {
+            sortSelect.innerHTML += '<option value="' + h.letter + '">' + h.title + ' 기준으로 정렬</option>';
+          });
+
+          document.getElementById('conditionsContainer').innerHTML = '';
+          addConditionRow();
+        } else {
+          showError(res.error);
+        }
+      }).getHeadersFromSheet(currentUrl, sheetName);
+    }
+
+    function toggleCheckboxes(check) {
+      let checkboxes = document.querySelectorAll('.col-check');
+      checkboxes.forEach(cb => cb.checked = check);
+    }
+
+    function fetchUniqueValues(selectElement) {
+      let sheet = document.getElementById('sheetSelect').value;
+      let colLetter = selectElement.value;
+      let row = selectElement.closest('.condition-row');
+      let inputEl = row.querySelector('.cond-val');
+      let datalistId = inputEl.getAttribute('list');
+      let datalistEl = document.getElementById(datalistId);
+      
+      if(!sheet || !colLetter) return;
+      
+      inputEl.placeholder = "⏳ 데이터 분석 중...";
+      
+      google.script.run.withSuccessHandler(function(res) {
+        if(res.success) {
+          datalistEl.innerHTML = ''; 
+          res.values.forEach(val => {
+            let option = document.createElement('option');
+            option.value = val;
+            datalistEl.appendChild(option);
+          });
+          inputEl.placeholder = res.values.length > 0 ? "더블클릭(목록) / 직접 입력" : "검색값 입력";
+        } else {
+          inputEl.placeholder = "검색값 입력";
+        }
+      }).getUniqueColumnValues(currentUrl, sheet, colLetter);
+    }
+
+    function addConditionRow() {
+      let container = document.getElementById('conditionsContainer');
+      let rowCount = container.children.length;
+      let rowDiv = document.createElement('div');
+      rowDiv.className = 'condition-row';
+      
+      let rowId = 'row_' + new Date().getTime() + Math.floor(Math.random()*1000);
+      
+      let logicHtml = rowCount > 0 ? '<select class="cond-logic" style="flex:0.5;"><option value="AND">그리고(AND)</option><option value="OR">또는(OR)</option></select>' : '';
+      let headerOptions = globalHeaders.map(h => '<option value="' + h.letter + '">' + h.title + ' (' + h.letter + '열)</option>').join('');
+
+      rowDiv.innerHTML = logicHtml + 
+        '<select class="cond-col" style="flex:1.5;" onchange="fetchUniqueValues(this)">' + headerOptions + '</select>' +
+        '<select class="cond-op" style="flex:1;">' +
+          '<option value="=">일치함 (=)</option><option value=">=">이상 (>=)</option><option value="<=">이하 (<=)</option><option value="!=">제외함 (!=)</option><option value="contains">포함 (contains)</option>' +
+        '</select>' +
+        '<input type="text" class="cond-val" list="list_' + rowId + '" placeholder="검색값 입력" style="flex:1.5;">' +
+        '<datalist id="list_' + rowId + '"></datalist>' +
+        (rowCount > 0 ? '<button class="btn-remove" onclick="this.parentElement.remove()" title="삭제">X</button>' : '');
+
+      container.appendChild(rowDiv);
+      
+      let newSelect = rowDiv.querySelector('.cond-col');
+      fetchUniqueValues(newSelect);
+    }
+
+    function generateQuery() {
+      let sheet = document.getElementById('sheetSelect').value;
+      
+      let checkboxes = document.querySelectorAll('.col-check');
+      let selectedCols = [];
+      checkboxes.forEach(cb => { if(cb.checked) selectedCols.push(cb.value); });
+      if(selectedCols.length === 0) return alert("최소 1개 이상의 출력 항목을 선택해주세요!");
+
+      let rows = document.querySelectorAll('.condition-row');
+      let conditionsData = [];
+      for (let i = 0; i < rows.length; i++) {
+        let val = rows[i].querySelector('.cond-val').value.trim();
+        if (val !== "") {
+          conditionsData.push({
+            logic: i === 0 ? "" : rows[i].querySelector('.cond-logic').value,
+            col: rows[i].querySelector('.cond-col').value,
+            op: rows[i].querySelector('.cond-op').value,
+            val: val
+          });
+        }
+      }
+
+      let sortConfig = {
+        col: document.getElementById('sortColSelect').value,
+        order: document.getElementById('sortOrderSelect').value
+      };
+
+      let btn = document.getElementById('submitBtn');
+      btn.innerText = "⏳ 시트 생성 중..."; btn.disabled = true;
+      document.getElementById('resultSuccess').style.display = 'none';
+      document.getElementById('resultError').style.display = 'none';
+
+      google.script.run.withSuccessHandler(function(res) {
+        btn.innerText = "원격으로 QUERY 시트 생성하기 🚀"; btn.disabled = false;
+        if(res.success) {
+          let div = document.getElementById('resultSuccess');
+          div.style.display = 'block';
+          div.innerHTML = '<b>✅ 성공!</b> 완벽한 맞춤형 쿼리 시트가 생성되었습니다.<br>' +
+                          '<code style="display:block; margin:10px 0; background:#fff; padding:8px; border-radius:4px; font-size:12px;">' + res.formula + '</code>' +
+                          '<a href="' + res.url + '" target="_blank" style="color:#166534; font-weight:bold;">👉 여기를 눌러 시트 확인하기</a>';
+        } else {
+          showError(res.error);
+        }
+      }).createQuerySheetRemote(currentUrl, sheet, selectedCols, conditionsData, sortConfig);
+    }
+
+    function showError(msg) {
+      let div = document.getElementById('resultError');
+      div.style.display = 'block'; div.innerText = '❌ 에러: ' + msg;
+    }
+  </script>
+</body>
+</html>
